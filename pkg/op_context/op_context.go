@@ -2,6 +2,7 @@ package op_context
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 
 	"github.com/evgeniums/evgo/pkg/app_context"
@@ -124,7 +125,9 @@ func SetGenericErrorCode(ctx Context, code string) error {
 	return ctx.GenericError()
 }
 
-func ExecDbTransaction(sctx context.Context, handler func() error) error {
+// ExecDbTransaction runs handler in a database transaction. The optional options (db.RepeatableRead) set the isolation
+// level on PostgreSQL; SQLite ignores them.
+func ExecDbTransaction(sctx context.Context, handler func() error, opts ...*sql.TxOptions) error {
 
 	ctx := OpContext[Context](sctx)
 	if ctx.DbTransaction() != nil {
@@ -138,7 +141,7 @@ func ExecDbTransaction(sctx context.Context, handler func() error) error {
 
 		return handler()
 	}
-	return DB(ctx).Transaction(h)
+	return DB(ctx).Transaction(h, opts...)
 }
 
 type WithCtx interface {

@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"sync"
 	"time"
 
@@ -73,8 +74,19 @@ type DBHandlers interface {
 
 	Sum(sctx context.Context, groupFields []string, sumFields []string, filter *Filter, model interface{}, dest ...interface{}) (int64, error)
 
-	Transaction(handler TransactionHandler) error
+	// Transaction runs handler in one transaction. The optional options set the isolation level (see RepeatableRead);
+	// they are applied on PostgreSQL and ignored on SQLite, whose writers are serialised already.
+	Transaction(handler TransactionHandler, opts ...*sql.TxOptions) error
 	EnableDebug(bool)
+}
+
+// RepeatableRead is the option of a transaction that must read several tables as one snapshot, without taking row
+// locks: on PostgreSQL the default READ COMMITTED lets every statement see what another transaction committed in
+// between. It is not read-only on purpose, so that a transaction that later joins a write is not refused. A write that
+// meets a concurrent update of the same row fails with a serialization failure instead of waiting, so use it for
+// reads. Ignored on SQLite.
+func RepeatableRead() *sql.TxOptions {
+	return &sql.TxOptions{Isolation: sql.LevelRepeatableRead}
 }
 
 type Transaction interface {

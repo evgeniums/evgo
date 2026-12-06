@@ -1,0 +1,9 @@
+{
+    "db":{
+        "db_provider": "sqlite",
+        "db_name" : "maindb.sqlite"
+    },
+    "logger": {
+        "level": "debug"
+    }
+}

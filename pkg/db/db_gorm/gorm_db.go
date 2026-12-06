@@ -2,6 +2,7 @@ package db_gorm
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 
@@ -383,7 +384,7 @@ func (g *GormDB) DeleteByFields(sctx context.Context, fields db.Fields, obj inte
 	return err
 }
 
-func (g *GormDB) Transaction(handler db.TransactionHandler) error {
+func (g *GormDB) Transaction(handler db.TransactionHandler, opts ...*sql.TxOptions) error {
 
 	nativeHandler := func(nativeTx *gorm.DB) error {
 
@@ -393,7 +394,12 @@ func (g *GormDB) Transaction(handler db.TransactionHandler) error {
 		return handler(tx)
 	}
 
-	return g.db.Transaction(nativeHandler)
+	// SQLite has no isolation levels (one writer, _txlock=immediate), so the options are dropped there rather than
+	// handed to a driver that may refuse them.
+	if g.DB_PROVIDER != "postgres" {
+		opts = nil
+	}
+	return g.db.Transaction(nativeHandler, opts...)
 }
 
 func (g *GormDB) RowsWithFilter(sctx context.Context, filter *Filter, obj interface{}) (db.Cursor, error) {
