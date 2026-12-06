@@ -92,3 +92,27 @@ func (r *RedisCache) Keys() ([]string, error) {
 
 	return keys, nil
 }
+
+// incScript adds one and sets the expiry only on the first add, in one step on the server.
+var incScript = redis.NewScript(`
+local n = redis.call('INCR', KEYS[1])
+if n == 1 and tonumber(ARGV[1]) > 0 then
+	redis.call('EXPIRE', KEYS[1], ARGV[1])
+end
+return n
+`)
+
+// Inc is Counter.Inc of the cache package: INCR and, on the first, EXPIRE, run as one script, so it is atomic across
+// the servers that share the Redis.
+func (r *RedisCache) Inc(key string, ttlSeconds int) (int64, error) {
+	return incScript.Run(r.Context(), r.NativeHandler(), []string{key}, ttlSeconds).Int64()
+}
+
+// Count is Counter.Count of the cache package.
+func (r *RedisCache) Count(key string) (int64, error) {
+	n, err := r.NativeHandler().Get(r.Context(), key).Int64()
+	if err == redis.Nil {
+		return 0, nil
+	}
+	return n, err
+}

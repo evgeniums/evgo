@@ -1,10 +1,28 @@
 package cache
 
 import (
+	"errors"
+
 	"github.com/evgeniums/evgo/pkg/message"
 	"github.com/evgeniums/evgo/pkg/message/message_json"
 	"github.com/evgeniums/evgo/pkg/utils"
 )
+
+// Counter is an integer per key that a cache adds to atomically, for limits counted across concurrent calls and, with
+// a shared backend such as Redis, across servers. A counter key holds a plain decimal number, not a serialized object:
+// it is read with Count, never with Get, and is not written with Set.
+type Counter interface {
+	// Inc adds one to the counter of the key and returns the new value. A key that does not exist, or has expired,
+	// starts at one and expires ttlSeconds later (never when ttlSeconds is zero). A later Inc does not move the expiry,
+	// so a counter covers a fixed window from its first Inc.
+	Inc(key string, ttlSeconds int) (int64, error)
+
+	// Count returns the counter of the key, zero when it does not exist or has expired.
+	Count(key string) (int64, error)
+}
+
+// ErrNoCounter is the error of Inc and Count on a cache whose backend has no atomic counter.
+var ErrNoCounter = errors.New("the cache backend has no atomic counter")
 
 type Cache interface {
 	Set(key string, value interface{}, ttlSeconds ...int) error
@@ -14,6 +32,7 @@ type Cache interface {
 	Touch(key string) error
 	Keys() ([]string, error)
 	Clear() error
+	Counter
 }
 
 type GenericCache[T any] interface {
@@ -111,4 +130,22 @@ func (c *SerializedObjectCache) Touch(key string) error {
 
 func (c *SerializedObjectCache) Keys() ([]string, error) {
 	return c.impl.Keys()
+}
+
+// Inc is the backend's Counter.Inc; the counter is stored as the backend's plain value, unserialized.
+func (c *SerializedObjectCache) Inc(key string, ttlSeconds int) (int64, error) {
+	counter, ok := c.impl.(Counter)
+	if !ok {
+		return 0, ErrNoCounter
+	}
+	return counter.Inc(key, ttlSeconds)
+}
+
+// Count is the backend's Counter.Count.
+func (c *SerializedObjectCache) Count(key string) (int64, error) {
+	counter, ok := c.impl.(Counter)
+	if !ok {
+		return 0, ErrNoCounter
+	}
+	return counter.Count(key)
 }
