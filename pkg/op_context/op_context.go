@@ -3,6 +3,7 @@ package op_context
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/evgeniums/evgo/pkg/app_context"
 	"github.com/evgeniums/evgo/pkg/cache"
@@ -68,6 +69,13 @@ type Context interface {
 	DbTransaction() db.Transaction
 	SetDbTransaction(tx db.Transaction)
 	ClearDbTransaction()
+
+	// AddDbTransactionHook adds a hook that ExecDbTransaction runs once the open transaction has ended, whether it
+	// committed, rolled back or panicked. It returns false and keeps nothing when no transaction is open: a caller
+	// outside a transaction does its own after-write work.
+	AddDbTransactionHook(hook DbTransactionHook) bool
+	// TakeDbTransactionHooks returns the hooks added to the current transaction and forgets them.
+	TakeDbTransactionHooks() []DbTransactionHook
 	SetOverrideDb(db db.DBHandlers)
 	OverrideDb() db.DBHandlers
 
@@ -124,12 +132,23 @@ func SetGenericErrorCode(ctx Context, code string) error {
 	return ctx.GenericError()
 }
 
+// DbTransactionHook is run by ExecDbTransaction after the transaction it was added to has ended. committed is true
+// only after a successful commit; it is false after a rollback, a failed commit or a panic in the handler.
+type DbTransactionHook = func(committed bool)
+
+// ExecDbTransaction runs handler in a database transaction of the op context. The hooks added to the transaction
+// (Context.AddDbTransactionHook) run after it has ended, also when the handler panics; the panic then goes on.
 func ExecDbTransaction(sctx context.Context, handler func() error) error {
 
 	ctx := OpContext[Context](sctx)
 	if ctx.DbTransaction() != nil {
 		return errors.New("nested transactions not supported")
 	}
+
+	committed := false
+	defer func() {
+		runDbTransactionHooks(ctx, ctx.TakeDbTransactionHooks(), committed)
+	}()
 
 	h := func(tx db.Transaction) error {
 
@@ -138,7 +157,24 @@ func ExecDbTransaction(sctx context.Context, handler func() error) error {
 
 		return handler()
 	}
-	return DB(ctx).Transaction(h)
+	err := DB(ctx).Transaction(h)
+	committed = err == nil
+	return err
+}
+
+// runDbTransactionHooks runs every hook in the order they were added. A hook that panics is logged and does not keep
+// the others from running.
+func runDbTransactionHooks(ctx Context, hooks []DbTransactionHook, committed bool) {
+	for _, hook := range hooks {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					ctx.Logger().Error("database transaction hook panicked", fmt.Errorf("%v", r))
+				}
+			}()
+			hook(committed)
+		}()
+	}
 }
 
 type WithCtx interface {
