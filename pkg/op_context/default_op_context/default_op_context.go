@@ -97,8 +97,9 @@ type ContextBase struct {
 	logger.WithLoggerBase
 	db.WithDBBase
 
-	dbTransaction db.Transaction
-	errorManager  generic_error.ErrorManager
+	dbTransaction      db.Transaction
+	dbTransactionHooks []op_context.DbTransactionHook
+	errorManager       generic_error.ErrorManager
 
 	id           string
 	name         string
@@ -458,6 +459,20 @@ func (c *ContextBase) SetDbTransaction(tx db.Transaction) {
 
 func (c *ContextBase) ClearDbTransaction() {
 	c.dbTransaction = nil
+}
+
+func (c *ContextBase) AddDbTransactionHook(hook op_context.DbTransactionHook) bool {
+	if c.dbTransaction == nil {
+		return false
+	}
+	c.dbTransactionHooks = append(c.dbTransactionHooks, hook)
+	return true
+}
+
+func (c *ContextBase) TakeDbTransactionHooks() []op_context.DbTransactionHook {
+	hooks := c.dbTransactionHooks
+	c.dbTransactionHooks = nil
+	return hooks
 }
 
 func (c *ContextBase) SetErrorAsWarn(enable bool) {
