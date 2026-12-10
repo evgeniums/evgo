@@ -7,6 +7,7 @@ import (
 	"github.com/evgeniums/evgo/pkg/app_context"
 	"github.com/evgeniums/evgo/pkg/auth"
 	"github.com/evgeniums/evgo/pkg/auth/auth_methods/auth_factory"
+	"github.com/evgeniums/evgo/pkg/auth/auth_methods/auth_token"
 	"github.com/evgeniums/evgo/pkg/auth/auth_service"
 	"github.com/evgeniums/evgo/pkg/auth/auth_session"
 	"github.com/evgeniums/evgo/pkg/config/object_config"
@@ -33,6 +34,8 @@ type Config struct {
 	SmsProviders     sms.ProviderFactory
 	SignatureManager signature.SignatureManager
 
+	StatelessTokens *auth_token.StatelessOptions
+
 	ServerBuilder    ApiSeverBuilder
 	ServerConfigPath string
 
@@ -57,6 +60,7 @@ type pimpl struct {
 	smsProviders     sms.ProviderFactory
 	users            auth_session.WithUserSessionManager
 	signatureManager signature.SignatureManager
+	statelessTokens  *auth_token.StatelessOptions
 	serverBuilder    ApiSeverBuilder
 	serverConfigPath string
 	authService      *auth_service.AuthService
@@ -92,6 +96,7 @@ func (s *BareBonesServerBase) Construct(users auth_session.WithUserSessionManage
 		s.pimpl.smsManager = cfg.SmsManager
 		s.pimpl.smsProviders = cfg.SmsProviders
 		s.pimpl.signatureManager = cfg.SignatureManager
+		s.pimpl.statelessTokens = cfg.StatelessTokens
 		s.pimpl.serverBuilder = cfg.ServerBuilder
 		s.pimpl.serverConfigPath = cfg.ServerConfigPath
 
@@ -137,7 +142,7 @@ func (s *BareBonesServerBase) Init(app app_context.Context, tenancyManager multi
 	if s.pimpl.auth == nil {
 		auth := auth.NewAuth()
 		authPath := object_config.Key(path, "auth")
-		err = auth.Init(app.Cfg(), app.Logger(), app.Validator(), &auth_factory.DefaultAuthFactory{Users: s.pimpl.users, SmsManager: s.pimpl.smsManager, SignatureManager: s.pimpl.signatureManager}, authPath)
+		err = auth.Init(app.Cfg(), app.Logger(), app.Validator(), &auth_factory.DefaultAuthFactory{Users: s.pimpl.users, SmsManager: s.pimpl.smsManager, SignatureManager: s.pimpl.signatureManager, Stateless: s.pimpl.statelessTokens}, authPath)
 		if err != nil {
 			return app.Logger().PushFatalStack("failed to init auth manager", err)
 		}

@@ -2,7 +2,11 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"io"
+	"os"
+	"strings"
 
 	"github.com/evgeniums/evgo/pkg/config"
 	"github.com/evgeniums/evgo/pkg/config/object_config"
@@ -13,6 +17,7 @@ import (
 	"github.com/evgeniums/evgo/pkg/op_context"
 	"github.com/evgeniums/evgo/pkg/utils"
 	"github.com/evgeniums/evgo/pkg/validator"
+	"golang.org/x/crypto/hkdf"
 )
 
 type AuthParameterEncryption interface {
@@ -26,12 +31,22 @@ type AuthParameterEncryption interface {
 	CurrentTag() string
 }
 
-// TODO Keep outdated secrets with tags
+// PreviousSecret is a secret that was current before a rotation. What it encrypted is still accepted,
+// nothing new is encrypted with it.
+type PreviousSecret struct {
+	TAG    string
+	SECRET string `mask:"true"`
+}
 
+// The secret is taken from the environment variable named SECRET_ENV, else from the file SECRET_FILE,
+// else from SECRET. A variable or a file that is configured but empty is an error, not a fallback.
 type AuthParameterEncryptionBaseConfig struct {
-	SECRET            string `validate:"required" mask:"true"`
-	PBKDF2_ITERATIONS uint   `default:"256"`
-	SALT_SIZE         int    `default:"8" validate:"lte=32,gte=4"`
+	SECRET            string `mask:"true"`
+	SECRET_FILE       string
+	SECRET_ENV        string
+	PREVIOUS_SECRETS  []PreviousSecret `mask:"true"`
+	PBKDF2_ITERATIONS uint             `default:"256"`
+	SALT_SIZE         int              `default:"8" validate:"lte=32,gte=4"`
 	TAG               string
 }
 
@@ -39,6 +54,26 @@ type AuthParameterEncryptionBase struct {
 	AuthParameterEncryptionBaseConfig
 	Serializer   message.Serializer
 	StringCoding utils.StringCoding
+
+	hkdf    bool
+	purpose []byte
+}
+
+const hkdfInfo = "evgo auth parameter"
+
+// UseHkdf derives keys with HKDF instead of PBKDF2. The secret must be a random value, not a password.
+func (a *AuthParameterEncryptionBase) UseHkdf() {
+	a.hkdf = true
+}
+
+// SetPurpose binds everything encrypted to the purpose: it is not accepted by an instance with another one.
+func (a *AuthParameterEncryptionBase) SetPurpose(purpose string) {
+	a.purpose = []byte(purpose)
+}
+
+// SecretLength of the current secret.
+func (a *AuthParameterEncryptionBase) SecretLength() int {
+	return len(a.SECRET)
 }
 
 func (a *AuthParameterEncryptionBase) Config() interface{} {
@@ -53,19 +88,72 @@ func (a *AuthParameterEncryptionBase) Init(cfg config.Config, log logger.Logger,
 	if err != nil {
 		return log.PushFatalStack("failed to load configuration of auth parameters encryption", err)
 	}
+
+	err = a.resolveSecret()
+	if err != nil {
+		return log.PushFatalStack("failed to load secret of auth parameters encryption", err)
+	}
 	return nil
 }
 
-func (a *AuthParameterEncryptionBase) createCipher(salt []byte, tag ...string) (*crypt_utils.AEAD, error) {
+func (a *AuthParameterEncryptionBase) resolveSecret() error {
+
+	if a.SECRET_ENV != "" {
+		a.SECRET = strings.TrimSpace(os.Getenv(a.SECRET_ENV))
+		if a.SECRET == "" {
+			return errors.New("environment variable of the secret is empty: " + a.SECRET_ENV)
+		}
+	} else if a.SECRET_FILE != "" {
+		data, err := os.ReadFile(a.SECRET_FILE)
+		if err != nil {
+			return err
+		}
+		a.SECRET = strings.TrimSpace(string(data))
+		if a.SECRET == "" {
+			return errors.New("secret file is empty: " + a.SECRET_FILE)
+		}
+	}
+
+	if a.SECRET == "" {
+		return errors.New("secret is not configured")
+	}
+	for _, previous := range a.PREVIOUS_SECRETS {
+		if previous.SECRET == "" {
+			return errors.New("empty secret in previous_secrets")
+		}
+	}
+	return nil
+}
+
+func (a *AuthParameterEncryptionBase) createCipher(secret string, salt []byte) (*crypt_utils.AEAD, error) {
 	pbkdfCfg := crypt_utils.DefaultPbkdfConfig()
 	pbkdfCfg.Iter = int(a.PBKDF2_ITERATIONS)
 	aeadCfg := crypt_utils.DefaultAEADConfig(pbkdfCfg)
 
-	secret := a.SECRET
-	// TODO find outdated secret by tag
+	if a.hkdf {
+		aeadCfg.DeriveKey = func(password []byte, salt []byte, keySize int) []byte {
+			key := make([]byte, keySize)
+			// reading up to 255 hash sizes from HKDF cannot fail
+			_, _ = io.ReadFull(hkdf.New(sha256.New, password, salt, []byte(hkdfInfo)), key)
+			return key
+		}
+	}
 
-	cipher, err := crypt_utils.NewAEAD(secret, salt, aeadCfg)
-	return cipher, err
+	return crypt_utils.NewAEAD(secret, salt, aeadCfg)
+}
+
+// decryptionSecrets lists the secrets to try: those of the given tag first.
+func (a *AuthParameterEncryptionBase) decryptionSecrets(tag string) []string {
+	secrets := make([]string, 0, len(a.PREVIOUS_SECRETS)+1)
+	secrets = append(secrets, a.SECRET)
+	for _, previous := range a.PREVIOUS_SECRETS {
+		if tag != "" && previous.TAG == tag {
+			secrets = append([]string{previous.SECRET}, secrets...)
+		} else {
+			secrets = append(secrets, previous.SECRET)
+		}
+	}
+	return secrets
 }
 
 func (a *AuthParameterEncryptionBase) EncodeAuthParameter(sctx context.Context, name string, obj interface{}) (string, error) {
@@ -159,15 +247,20 @@ func (a *AuthParameterEncryptionBase) DecodeAuthParameter(sctx context.Context, 
 	salt := ciphertext[len(ciphertext)-a.SALT_SIZE:]
 	ciphertext = ciphertext[:len(ciphertext)-len(salt)]
 
-	// create cipher
-	cipher, err := a.createCipher(salt, tag...)
-	if err != nil {
-		c.SetMessage("failed to create AEAD cipher")
-		return true, err
+	// decrypt data with the current secret or with one of the previous ones
+	var plaintext []byte
+	for _, secret := range a.decryptionSecrets(utils.OptionalArg("", tag...)) {
+		var cipher *crypt_utils.AEAD
+		cipher, err = a.createCipher(secret, salt)
+		if err != nil {
+			c.SetMessage("failed to create AEAD cipher")
+			return true, err
+		}
+		plaintext, err = cipher.Decrypt(ciphertext, a.purpose)
+		if err == nil {
+			break
+		}
 	}
-
-	// decrypt data
-	plaintext, err := cipher.Decrypt(ciphertext)
 	if err != nil {
 		c.SetMessage("failed to decrypt ciphertext")
 		return true, err
@@ -222,14 +315,14 @@ func (a *AuthParameterEncryptionBase) Encrypt(sctx context.Context, obj interfac
 	}
 
 	// create cipher
-	cipher, err := a.createCipher(salt)
+	cipher, err := a.createCipher(a.SECRET, salt)
 	if err != nil {
 		c.SetMessage("failed to create AEAD cipher")
 		return "", err
 	}
 
 	// encrypt data
-	ciphertext, err := cipher.Encrypt(plaintext)
+	ciphertext, err := cipher.Encrypt(plaintext, a.purpose)
 	if err != nil {
 		c.SetMessage("failed to encrypt data")
 		return "", err

@@ -2,6 +2,8 @@ package auth_login_phash
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -64,6 +66,11 @@ func (u *UserBase) SetPassword(password string) {
 type LoginHandlerConfig struct {
 	THROTTLE_DELAY_SECONDS int    `default:"2" validate:"gt=0"`
 	NEGOTIATE_PATH         string `default:"/auth/negotiate"`
+
+	// FAKE_SALT_SECRET derives the salt answered for an unknown login, so that it does not change between
+	// calls as a real one does not. Empty: a random one per process. Set the same value on all servers of a
+	// cluster.
+	FAKE_SALT_SECRET string `mask:"true"`
 }
 
 // Auth handler for login processing. The AuthTokenHandler MUST ALWAYS follow this handler in session scheme with AND conjunction.
@@ -71,6 +78,8 @@ type LoginHandler struct {
 	LoginHandlerConfig
 	auth.AuthHandlerBase
 	users auth_session.WithAuthUserManager
+
+	fakeSaltKey []byte
 }
 
 func New(users auth_session.WithAuthUserManager) *LoginHandler {
@@ -91,6 +100,14 @@ func (l *LoginHandler) Init(cfg config.Config, log logger.Logger, vld validator.
 	err := object_config.LoadLogValidate(cfg, log, vld, l, path)
 	if err != nil {
 		return log.PushFatalStack("failed to load configuration of auth login_phash handler", err)
+	}
+
+	l.fakeSaltKey = []byte(l.FAKE_SALT_SECRET)
+	if len(l.fakeSaltKey) == 0 {
+		l.fakeSaltKey, err = crypt_utils.GenerateCryptoRand(32)
+		if err != nil {
+			return log.PushFatalStack("failed to generate key of fake salts", err)
+		}
 	}
 
 	return nil
@@ -164,7 +181,7 @@ func (l *LoginHandler) Handle(sctx context.Context) (bool, error) {
 		ctx.Logger().Warn("invalid login format")
 
 		// forward client to second step anyway with fake salt
-		ctx.SetAuthParameter(l.Protocol(), SaltName, crypt_utils.GenerateString())
+		ctx.SetAuthParameter(l.Protocol(), SaltName, l.fakeSalt(login))
 		if !negotiate {
 			ctx.SetGenericErrorCode(ErrorCodeCredentialsRequired)
 			return true, err
@@ -206,7 +223,7 @@ func (l *LoginHandler) Handle(sctx context.Context) (bool, error) {
 		ctx.Logger().Warn("unknown user")
 
 		// forward client to second step anyway with fake salt
-		ctx.SetAuthParameter(l.Protocol(), SaltName, crypt_utils.GenerateString())
+		ctx.SetAuthParameter(l.Protocol(), SaltName, l.fakeSalt(login))
 		if !negotiate {
 			ctx.SetGenericErrorCode(ErrorCodeCredentialsRequired)
 			return true, err
@@ -272,6 +289,19 @@ func (l *LoginHandler) Handle(sctx context.Context) (bool, error) {
 
 	// done negotiate
 	return true, nil
+}
+
+// fakeSalt looks like a salt of SetPassword and is the same for the same login.
+func (l *LoginHandler) fakeSalt(login string) string {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+	mac := hmac.New(sha256.New, l.fakeSaltKey)
+	mac.Write([]byte(login))
+	sum := mac.Sum(nil)
+	salt := make([]byte, 16)
+	for i := range salt {
+		salt[i] = alphabet[int(sum[i])%len(alphabet)]
+	}
+	return string(salt)
 }
 
 func (l *LoginHandler) delayCacheKey(userId string) string {
