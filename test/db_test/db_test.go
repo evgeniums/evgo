@@ -491,3 +491,29 @@ func TestInList(t *testing.T) {
 	_, err := crud.List(sctx, f, &result)
 	test_utils.NoError(t, sctx, err)
 }
+
+func TestUpdateCount(t *testing.T) {
+	app, appCtx := test_utils.InitAppContext(t, testDir, dbModels(), "maindb.json")
+	defer app.Close()
+
+	doc := &SampleModel2{}
+	doc.InitObject()
+	doc.Field1 = utils.GenerateID()
+	require.NoError(t, app.Db().Create(appCtx, doc))
+
+	// a compare-and-set: the zero value of a column is part of the comparison
+	filter := db.Fields{"id": doc.GetID(), "field2": 0}
+	count, err := db.UpdateCount(app.Db(), appCtx, &SampleModel2{}, filter, db.Fields{"field2": 1})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), count)
+
+	count, err = db.UpdateCount(app.Db(), appCtx, &SampleModel2{}, filter, db.Fields{"field2": 2})
+	require.NoError(t, err)
+	assert.Zero(t, count)
+
+	stored := &SampleModel2{}
+	found, err := app.Db().FindByFields(appCtx, db.Fields{"id": doc.GetID()}, stored)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, 1, stored.Field2)
+}

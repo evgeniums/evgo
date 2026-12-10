@@ -169,11 +169,23 @@ func (t *TrackerBase) entryFor(key Key, device map[string]string, now time.Time)
 	if e != nil {
 		return e
 	}
+	e = t.newEntry(key, device, now)
+	if e == nil {
+		return nil
+	}
+	t.entries[key] = e
+	t.dirty[e] = struct{}{}
+	t.signal()
+	return e
+}
+
+// newEntry makes an entry that the caller keeps. It returns nil when the tracker is full. The caller holds mu.
+func (t *TrackerBase) newEntry(key Key, device map[string]string, now time.Time) *entry {
 	if len(t.entries)+t.finished >= t.MAX_ENTRIES {
 		t.dropped++
 		return nil
 	}
-	e = &entry{record: Record{
+	return &entry{record: Record{
 		ID:           utils.GenerateID(),
 		InstanceId:   t.INSTANCE_ID,
 		Key:          key,
@@ -182,10 +194,28 @@ func (t *TrackerBase) entryFor(key Key, device map[string]string, now time.Time)
 		LastActiveAt: now,
 		CreatedAt:    now,
 	}}
-	t.entries[key] = e
+}
+
+func (t *TrackerBase) Refused(key Key, device map[string]string, reason string) {
+	now := t.time()
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if t.closed {
+		return
+	}
+	e := t.newEntry(trimKey(key), device, now)
+	if e == nil {
+		return
+	}
+	e.record.Requests = 1
+	e.record.EndedAt = &now
+	e.record.EndReason = reason
+	e.ended = true
 	t.dirty[e] = struct{}{}
+	t.finished++
 	t.signal()
-	return e
 }
 
 func (t *TrackerBase) StreamOpened(key Key, device map[string]string) *Handle {

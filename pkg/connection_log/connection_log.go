@@ -107,6 +107,9 @@ type Tracker interface {
 	StreamClosed(handle *Handle, reason string)
 	// Request notes an authenticated request.
 	Request(key Key, device map[string]string)
+	// Refused records an attempt that the application turned down, with its own reason as the end reason. The record
+	// stands alone: it starts and ends now and no other activity of the key extends it.
+	Refused(key Key, device map[string]string, reason string)
 	// Run keeps the storage up to date until Shutdown is called or the context ends.
 	Run(ctx context.Context)
 	// Shutdown ends the records that are open and stores them.

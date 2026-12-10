@@ -497,3 +497,27 @@ func TestRunStoresAndShutsDown(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, connection_log.EndShutdown, records[0].EndReason)
 }
+
+func TestARefusedAttemptIsARecordOfItsOwn(t *testing.T) {
+	f := newFixture(t, "tracker")
+
+	f.tracker.StreamOpened(key("login1", "10.0.0.1"), device)
+	f.tracker.Step()
+	// the same key as the live record, as a copy behind the same address would have
+	f.tracker.Refused(key("login1", "10.0.0.1"), device, "cloned")
+	f.tracker.Refused(key("login1", "10.0.0.1"), device, "cloned")
+	f.tracker.Request(key("login1", "10.0.0.1"), device)
+	f.tracker.Step()
+
+	records := f.storage.list()
+	require.Len(t, records, 3)
+	assert.Nil(t, records[0].EndedAt, "the live record is not ended by a refusal")
+	for _, r := range records[1:] {
+		require.NotNil(t, r.EndedAt)
+		assert.Equal(t, r.StartedAt, *r.EndedAt)
+		assert.Equal(t, "cloned", r.EndReason)
+		assert.Equal(t, 1, r.Requests)
+		assert.Zero(t, r.Streams)
+		assert.Equal(t, device, r.Device)
+	}
+}

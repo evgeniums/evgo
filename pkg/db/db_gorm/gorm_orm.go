@@ -378,6 +378,11 @@ func UpdateFieldsMulti(db *gorm.DB, filter db.Fields, doc interface{}, newFields
 	return result.Error
 }
 
+func UpdateFieldsCount(db *gorm.DB, filter db.Fields, doc interface{}, newFields db.Fields) (int64, error) {
+	result := db.Model(doc).Where(filter).Updates(newFields)
+	return result.RowsAffected, result.Error
+}
+
 func UpdateSectionsMulti(db *gorm.DB, filter db.Fields, doc interface{}, sections []string, newFields db.SectionFields) error {
 	result := db.Model(doc).Where(filter).Select(sections).UpdateColumns(newFields)
 	return result.Error

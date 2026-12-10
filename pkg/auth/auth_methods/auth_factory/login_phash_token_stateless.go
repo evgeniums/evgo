@@ -23,6 +23,18 @@ type LoginphashStatelessToken struct {
 	Token *auth_token.StatelessNewTokenHandler
 }
 
+// EnableScram makes a login handler offer sign-in v2, with the secrets of the tokens for its negotiate tokens. They
+// also give the key of the salts of unknown logins, unless one is configured. The token handler need not be
+// initialized yet.
+func EnableScram(login *auth_login_phash.LoginHandler, token *auth_token.StatelessTokenHandler) {
+	login.EnableScram(func() auth.AuthParameterEncryption {
+		return token.DerivedCipher(auth_login_phash.NegotiatePurpose)
+	})
+	login.SetFakeSaltSource(func() []byte {
+		return token.DerivedKey(auth_login_phash.FakeSaltPurpose)
+	})
+}
+
 func NewLoginphashStatelessToken(users auth_session.WithAuthUserManager, options auth_token.StatelessOptions) *LoginphashStatelessToken {
 	l := &LoginphashStatelessToken{}
 	l.Construct()
@@ -50,6 +62,8 @@ func (l *LoginphashStatelessToken) Init(cfg config.Config, log logger.Logger, vl
 	if err != nil {
 		return log.PushFatalStack("failed to init token handler", err)
 	}
+
+	EnableScram(l.Login, &l.Token.StatelessTokenHandler)
 
 	l.AuthSchema.AppendHandlers(l.Login, l.Token)
 	return nil

@@ -126,6 +126,18 @@ func (a *StatelessTokenHandler) Cipher() auth.AuthParameterEncryption {
 	return a.encryption
 }
 
+// DerivedCipher encrypts with the secrets of the tokens for another purpose: what it makes is not accepted as a token.
+func (a *StatelessTokenHandler) DerivedCipher(purpose string) auth.AuthParameterEncryption {
+	derived := *a.encryption
+	derived.SetPurpose(purpose)
+	return &derived
+}
+
+// DerivedKey is a key for another use, derived from the current secret of the tokens.
+func (a *StatelessTokenHandler) DerivedKey(purpose string) []byte {
+	return a.encryption.DeriveKey(purpose)
+}
+
 func (a *StatelessTokenHandler) Handle(sctx context.Context) (bool, error) {
 
 	// setup

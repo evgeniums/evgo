@@ -61,6 +61,8 @@ type AuthParameterEncryptionBase struct {
 
 const hkdfInfo = "evgo auth parameter"
 
+const derivedKeyInfo = "evgo auth derived key "
+
 // UseHkdf derives keys with HKDF instead of PBKDF2. The secret must be a random value, not a password.
 func (a *AuthParameterEncryptionBase) UseHkdf() {
 	a.hkdf = true
@@ -69,6 +71,15 @@ func (a *AuthParameterEncryptionBase) UseHkdf() {
 // SetPurpose binds everything encrypted to the purpose: it is not accepted by an instance with another one.
 func (a *AuthParameterEncryptionBase) SetPurpose(purpose string) {
 	a.purpose = []byte(purpose)
+}
+
+// DeriveKey derives a key of 32 bytes from the current secret, for a use other than encryption: it is the same for the
+// same secret and purpose, and tells nothing about the keys of other purposes. The secret must be a random value.
+func (a *AuthParameterEncryptionBase) DeriveKey(purpose string) []byte {
+	key := make([]byte, sha256.Size)
+	// reading up to 255 hash sizes from HKDF cannot fail
+	_, _ = io.ReadFull(hkdf.New(sha256.New, []byte(a.SECRET), nil, []byte(derivedKeyInfo+purpose)), key)
+	return key
 }
 
 // SecretLength of the current secret.
