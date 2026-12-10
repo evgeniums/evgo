@@ -1,0 +1,27 @@
+{
+    "db":{
+        "db_provider": "sqlite",
+        "db_name" : "connectionlog.sqlite"
+    },
+    "logger": {
+        "level": "warn"
+    },
+    "tracker": {
+        "instance_id": "node1",
+        "merge_window_seconds": 300,
+        "idle_timeout_seconds": 200,
+        "update_period_seconds": 100,
+        "clone_overlap_seconds": 600
+    },
+    "small": {
+        "max_entries": 2
+    },
+    "dblog": {
+        "storage": "db",
+        "instance_id": "node1",
+        "merge_window_seconds": 300,
+        "idle_timeout_seconds": 200,
+        "update_period_seconds": 100,
+        "retention_days": 30
+    }
+}
