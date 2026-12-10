@@ -63,9 +63,8 @@ type Token struct {
 	Type        string            `json:"type"`
 	Parameters  map[string]string `json:"parameters"`
 
-	// set in stateless tokens only
+	// set in stateless tokens only, where SessionId is the id of the sign-in
 	UserLogin string `json:"user_login,omitempty"`
-	SignInId  string `json:"sign_in_id,omitempty"`
 	IssuedAt  int64  `json:"iat,omitempty"`
 }
 

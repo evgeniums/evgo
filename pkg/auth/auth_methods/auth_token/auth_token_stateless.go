@@ -172,9 +172,9 @@ func (a *StatelessTokenHandler) Handle(sctx context.Context) (bool, error) {
 
 	c.LoggerFields()["token"] = token.Id
 	ctx.SetLoggerField("user", token.UserDisplay)
-	ctx.SetLoggerField("session", token.SignInId)
+	ctx.SetLoggerField("session", token.SessionId)
 
-	if token.UserLogin == "" || token.SignInId == "" {
+	if token.UserLogin == "" || token.SessionId == "" {
 		return refuse(ErrorCodeTokenExpired, "token without login or sign-in")
 	}
 	if token.Expired() {
@@ -190,7 +190,7 @@ func (a *StatelessTokenHandler) Handle(sctx context.Context) (bool, error) {
 		}
 	}
 
-	signedOut, err := ctx.Cache().Get(signedOutCacheKey+token.SignInId, &signedOutItem{})
+	signedOut, err := ctx.Cache().Get(signedOutCacheKey+token.SessionId, &signedOutItem{})
 	if err != nil {
 		c.SetMessage("failed to check signed out tokens")
 		ctx.SetGenericErrorCode(generic_error.ErrorCodeInternalServerError)
@@ -216,7 +216,7 @@ func (a *StatelessTokenHandler) Handle(sctx context.Context) (bool, error) {
 	}
 
 	if a.options.Revocation != nil {
-		valid, err1 := a.options.Revocation.TokenValid(sctx, user, token.SignInId, time.Unix(token.IssuedAt, 0))
+		valid, err1 := a.options.Revocation.TokenValid(sctx, user, token.SessionId, time.Unix(token.IssuedAt, 0))
 		if err1 != nil {
 			c.SetMessage("failed to check revocation of token")
 			ctx.SetGenericErrorCode(generic_error.ErrorCodeInternalServerError)
@@ -235,7 +235,7 @@ func (a *StatelessTokenHandler) Handle(sctx context.Context) (bool, error) {
 		return true, err
 	}
 
-	ctx.SetSessionId(token.SignInId)
+	ctx.SetSessionId(token.SessionId)
 	ctx.LoadSessionParameters(token.Parameters)
 
 	if a.options.Hook != nil {
@@ -252,7 +252,7 @@ func (a *StatelessTokenHandler) Handle(sctx context.Context) (bool, error) {
 		// no token of this sign-in lives longer than a TTL from now
 		item := &signedOutItem{}
 		item.InitCreatedAt()
-		err = ctx.Cache().Set(signedOutCacheKey+token.SignInId, item, a.ACCESS_TOKEN_TTL_SECONDS)
+		err = ctx.Cache().Set(signedOutCacheKey+token.SessionId, item, a.ACCESS_TOKEN_TTL_SECONDS)
 		if err != nil {
 			c.SetMessage("failed to remember sign-out")
 			ctx.SetGenericErrorCode(generic_error.ErrorCodeInternalServerError)
@@ -330,7 +330,6 @@ func (a *StatelessNewTokenHandler) Handle(sctx context.Context) (bool, error) {
 	token := &Token{}
 	token.Id = utils.GenerateRand64()
 	token.SessionId = signInId
-	token.SignInId = signInId
 	token.UserDisplay = ctx.AuthUser().Display()
 	token.UserId = ctx.AuthUser().GetID()
 	token.UserLogin = ctx.AuthUser().Login()
@@ -394,7 +393,6 @@ func GenStatelessToken(sctx context.Context, cipher auth.AuthParameterEncryption
 	token := &Token{}
 	token.Id = utils.GenerateRand64()
 	token.SessionId = signInId
-	token.SignInId = signInId
 	token.UserDisplay = user.Display()
 	token.UserId = user.GetID()
 	token.UserLogin = user.Login()
