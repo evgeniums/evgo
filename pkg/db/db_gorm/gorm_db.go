@@ -437,6 +437,16 @@ func (g *GormDB) Update(sctx context.Context, obj interface{}, filter db.Fields,
 	return err
 }
 
+func (g *GormDB) UpdateCount(sctx context.Context, obj interface{}, filter db.Fields, newFields db.Fields) (int64, error) {
+	count, err := UpdateFieldsCount(g.db_(), filter, obj, newFields)
+	if err != nil && g.VERBOSE_ERRORS {
+		e := fmt.Errorf("failed to UpdateCount %v", ObjectTypeName(obj))
+		ctx := logger.LoggerContext(sctx)
+		ctx.Logger().Error("GormDB", e, logger.FieldsWithError(err))
+	}
+	return count, err
+}
+
 func (g *GormDB) UpdateSection(sctx context.Context, obj interface{}, filter db.Fields, section string, newFields db.SectionFields) error {
 	err := UpdateSectionMulti(g.db_(), filter, obj, section, newFields)
 	if err != nil && g.VERBOSE_ERRORS {

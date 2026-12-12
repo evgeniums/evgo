@@ -18,9 +18,23 @@ type DefaultAuthFactory struct {
 	Users            auth_session.WithUserSessionManager
 	SmsManager       sms.SmsManager
 	SignatureManager signature.SignatureManager
+
+	// Stateless, when set, makes the token methods keep no sessions. The protocol names do not change.
+	Stateless *auth_token.StatelessOptions
 }
 
 func (f *DefaultAuthFactory) Create(protocol string) (auth.AuthHandler, error) {
+
+	if f.Stateless != nil {
+		switch protocol {
+		case LoginPhashTokenProtocol:
+			return NewLoginphashStatelessToken(f.Users, *f.Stateless), nil
+		case auth_token.TokenProtocol:
+			return auth_token.NewStateless(f.Users, *f.Stateless), nil
+		case LoginPhashSmsTokenProtocol, auth_token.GenTokenProtocol:
+			return nil, fmt.Errorf("auth handler %s has no stateless variant", protocol)
+		}
+	}
 
 	switch protocol {
 	case LoginPhashTokenProtocol:

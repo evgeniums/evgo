@@ -62,6 +62,10 @@ type Token struct {
 	Tenancy     string            `json:"tenancy"`
 	Type        string            `json:"type"`
 	Parameters  map[string]string `json:"parameters"`
+
+	// set in stateless tokens only, where SessionId is the id of the sign-in
+	UserLogin string `json:"user_login,omitempty"`
+	IssuedAt  int64  `json:"iat,omitempty"`
 }
 
 func (a *AuthTokenHandler) Config() interface{} {

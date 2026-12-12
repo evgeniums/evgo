@@ -54,6 +54,8 @@ type DBHandlers interface {
 	AllRows(sctx context.Context, obj interface{}) (Cursor, error)
 
 	Update(sctx context.Context, obj interface{}, filter Fields, fields Fields) error
+	// UpdateCount is Update that also tells how many rows matched the filter, which a compare-and-set needs.
+	UpdateCount(sctx context.Context, obj interface{}, filter Fields, fields Fields) (int64, error)
 	UpdateAll(sctx context.Context, obj interface{}, newFields Fields) error
 	UpdateWithFilter(sctx context.Context, obj interface{}, filter *Filter, newFields Fields) error
 
@@ -156,6 +158,12 @@ func UpdateMulti(db DBHandlers, sctx context.Context, obj interface{}, filter Fi
 	f := utils.CopyMap(fields)
 	f["updated_at"] = time.Now()
 	return db.Update(sctx, obj, filter, f)
+}
+
+func UpdateCount(db DBHandlers, sctx context.Context, obj interface{}, filter Fields, fields Fields) (int64, error) {
+	f := utils.CopyMap(fields)
+	f["updated_at"] = time.Now()
+	return db.UpdateCount(sctx, obj, filter, f)
 }
 
 func UpdateAll(db DBHandlers, sctx context.Context, obj interface{}, fields Fields) error {

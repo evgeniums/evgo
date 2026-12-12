@@ -22,6 +22,8 @@ type CRUD interface {
 	Update(sctx context.Context, object common.Object, fields db.Fields) error
 	UpdateMonthObject(sctx context.Context, obj common.ObjectWithMonth, fields db.Fields) error
 	UpdateMulti(sctx context.Context, model interface{}, filter db.Fields, fields db.Fields) error
+	// UpdateCount updates the rows that match the filter and tells how many did. A dry run tells none.
+	UpdateCount(sctx context.Context, model interface{}, filter db.Fields, fields db.Fields) (int64, error)
 	UpdateWithFilter(sctx context.Context, model interface{}, filter *db.Filter, fields db.Fields) error
 
 	UpdateSection(sctx context.Context, object common.Object, section string, fields db.SectionFields) error
@@ -330,6 +332,24 @@ func (d *DbCRUD) UpdateMulti(sctx context.Context, model interface{}, filter db.
 	}
 
 	return nil
+}
+
+func (d *DbCRUD) UpdateCount(sctx context.Context, model interface{}, filter db.Fields, fields db.Fields) (int64, error) {
+
+	if d.DryRun {
+		return 0, nil
+	}
+
+	ctx := op_context.OpContext[op_context.Context](sctx)
+	c := ctx.TraceInMethod("CRUD.UpdateCount")
+	defer ctx.TraceOutMethod()
+
+	count, err := db.UpdateCount(op_context.DB(ctx, d.ForceMainDb), sctx, model, filter, fields)
+	if err != nil {
+		return 0, c.SetError(err)
+	}
+
+	return count, nil
 }
 
 func (d *DbCRUD) UpdateSectionMulti(sctx context.Context, model interface{}, filter db.Fields, section string, fields db.SectionFields) error {
